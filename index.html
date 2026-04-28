@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AI Object Detector</title>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.2/dist/coco-ssd.min.js"></script>
+  <style>
+    :root {
+      --green: #00ff88;
+      --red: #ff3366;
+      --bg: #050a0e;
+      --panel: #0a1520;
+      --border: #0f2a40;
+      --text: #a0c8d8;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: 'Share Tech Mono', monospace;
+      min-height: 100vh; display: flex; flex-direction: column;
+      align-items: center; padding: 24px 16px;
+    }
+    body::before {
+      content: ''; position: fixed; inset: 0;
+      background: radial-gradient(ellipse at 20% 20%, rgba(0,255,136,0.04) 0%, transparent 60%),
+                  radial-gradient(ellipse at 80% 80%, rgba(0,150,255,0.04) 0%, transparent 60%);
+      pointer-events: none;
+    }
+    .container { position: relative; z-index: 1; width: 100%; max-width: 780px; }
+    header { text-align: center; margin-bottom: 20px; }
+    .title { font-family: 'Orbitron', monospace; font-size: clamp(1.2rem,5vw,2rem); font-weight: 900; color: var(--green); text-shadow: 0 0 20px rgba(0,255,136,0.5); letter-spacing: 4px; }
+    .subtitle { font-size: 0.72rem; color: #3a6a7a; letter-spacing: 2px; margin-top: 6px; }
+    .scan-line { width: 100%; height: 1px; background: linear-gradient(90deg,transparent,var(--green),transparent); margin: 14px 0; opacity: 0.4; }
+    .status-bar { display: flex; justify-content: space-between; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 10px 16px; margin-bottom: 12px; font-size: 0.72rem; letter-spacing: 1px; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #2a4a5a; display: inline-block; margin-right: 8px; transition: all 0.3s; }
+    .status-dot.active { background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse 1.2s infinite; }
+    .status-dot.loading { background: #ffaa00; box-shadow: 0 0 8px #ffaa00; }
+    @keyframes pulse { 0%,100%{opacity:1}50%{opacity:0.4} }
+    .count-badge { font-family: 'Orbitron', monospace; font-size: 0.8rem; color: var(--green); }
+    .video-wrapper { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+    .corner { position: absolute; width: 18px; height: 18px; border-color: var(--green); border-style: solid; opacity: 0.6; z-index: 10; }
+    .corner.tl { top:8px;left:8px;border-width:2px 0 0 2px; }
+    .corner.tr { top:8px;right:8px;border-width:2px 2px 0 0; }
+    .corner.bl { bottom:8px;left:8px;border-width:0 0 2px 2px; }
+    .corner.br { bottom:8px;right:8px;border-width:0 2px 2px 0; }
+    .overlay-text { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); font-family: 'Orbitron', monospace; font-size: 0.62rem; letter-spacing: 3px; color: rgba(0,255,136,0.4); z-index: 10; white-space: nowrap; }
+    .fps-counter { position: absolute; bottom: 10px; right: 12px; font-size: 0.62rem; color: rgba(0,255,136,0.35); z-index: 10; }
+    #video { width: 100%; display: block; transform: scaleX(-1); }
+    #canvas { position: absolute; top:0;left:0;width:100%;height:100%; transform: scaleX(-1); }
+    .controls { display: flex; gap: 12px; margin-top: 12px; }
+    button { flex:1;padding:12px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-family:'Share Tech Mono',monospace;font-size:0.8rem;letter-spacing:2px;text-transform:uppercase;border-radius:6px;cursor:pointer;transition:all 0.2s; }
+    button:hover { border-color:var(--green);color:var(--green);box-shadow:0 0 12px rgba(0,255,136,0.1); }
+    button:disabled { opacity:0.3;cursor:not-allowed; }
+    #btn-start { border-color:rgba(0,255,136,0.4);color:var(--green); }
+    #btn-stop { border-color:rgba(255,51,102,0.3);color:var(--red); }
+    .detected-list { margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:12px 16px;min-height:50px; }
+    .detected-title { font-size:0.65rem;color:#3a6a7a;letter-spacing:2px;margin-bottom:8px; }
+    .tags { display:flex;flex-wrap:wrap;gap:6px; }
+    .tag { padding:4px 10px;border-radius:4px;font-size:0.68rem;letter-spacing:1px;text-transform:uppercase;border:1px solid; }
+    .log-panel { margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:12px 16px;max-height:100px;overflow-y:auto;font-size:0.65rem;line-height:1.8; }
+    .log-entry { color:#3a6a7a; }
+    .log-entry.detected { color:var(--green); }
+    .log-entry.warn { color:#ffaa00; }
+    .log-entry span { color:#2a4a5a;margin-right:8px; }
+    footer { margin-top:20px;text-align:center;font-size:0.6rem;color:#1a3a4a;letter-spacing:2px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="title">AI Object Detector</div>
+    <div class="subtitle">80 класс · Real-time · COCO-SSD · TensorFlow.js</div>
+    <div class="scan-line"></div>
+  </header>
+  <div class="status-bar">
+    <div><span class="status-dot" id="dot"></span><span id="status-text">INITIALIZING...</span></div>
+    <div class="count-badge" id="count-badge">OBJECTS: 0</div>
+  </div>
+  <div class="video-wrapper">
+    <div class="corner tl"></div><div class="corner tr"></div>
+    <div class="corner bl"></div><div class="corner br"></div>
+    <div class="overlay-text">LIVE FEED · AI VISION ACTIVE</div>
+    <video id="video" autoplay muted playsinline></video>
+    <canvas id="canvas"></canvas>
+    <div class="fps-counter" id="fps">-- FPS</div>
+  </div>
+  <div class="controls">
+    <button id="btn-start" disabled>▶ START CAMERA</button>
+    <button id="btn-stop" disabled>■ STOP</button>
+  </div>
+  <div class="detected-list">
+    <div class="detected-title">DETECTED OBJECTS</div>
+    <div class="tags" id="tags">—</div>
+  </div>
+  <div class="log-panel" id="log">
+    <div class="log-entry"><span>SYS</span>Booting TensorFlow.js...</div>
+  </div>
+  <footer>FINAL PROJECT · AI &amp; PROMPT ENGINEERING · 2026</footer>
+</div>
+<script>
+  const video=document.getElementById('video'),canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d');
+  const dot=document.getElementById('dot'),statusText=document.getElementById('status-text');
+  const countBadge=document.getElementById('count-badge'),tagsEl=document.getElementById('tags');
+  const log=document.getElementById('log'),fpsEl=document.getElementById('fps');
+  const btnStart=document.getElementById('btn-start'),btnStop=document.getElementById('btn-stop');
+  let model=null,animId=null,running=false,lastTime=performance.now(),frameCount=0;
+  const classColors={};
+  const palette=['#00ff88','#00aaff','#ff6600','#ff00aa','#ffdd00','#aa00ff','#00ffff','#ff4444','#88ff00','#ff8800'];
+  function getColor(cls){ if(!classColors[cls]){ classColors[cls]=palette[Object.keys(classColors).length%palette.length]; } return classColors[cls]; }
+  function addLog(msg,type=''){
+    const time=new Date().toTimeString().split(' ')[0];
+    const el=document.createElement('div');
+    el.className='log-entry '+type;
+    el.innerHTML=`<span>${time}</span>${msg}`;
+    log.appendChild(el); log.scrollTop=log.scrollHeight;
+    if(log.children.length>20) log.removeChild(log.firstChild);
+  }
+  async function loadModel(){
+    dot.className='status-dot loading'; statusText.textContent='LOADING AI MODEL...';
+    addLog('Loading COCO-SSD (80 classes)...','warn');
+    try{ model=await cocoSsd.load(); dot.className='status-dot'; statusText.textContent='MODEL READY · PRESS START'; btnStart.disabled=false; addLog('Model loaded! 80 classes ready.','detected'); }
+    catch(e){ addLog('Error: '+e.message,'warn'); }
+  }
+  async function startCamera(){
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640}}});
+      video.srcObject=stream;
+      await new Promise(r=>video.onloadedmetadata=r);
+      canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+      running=true; btnStart.disabled=true; btnStop.disabled=false;
+      dot.className='status-dot active'; statusText.textContent='SCANNING...';
+      addLog('Camera active. Detecting...','detected'); detectLoop();
+    }catch(e){ addLog('Camera error: '+e.message,'warn'); }
+  }
+  function stopCamera(){
+    running=false; cancelAnimationFrame(animId);
+    if(video.srcObject){video.srcObject.getTracks().forEach(t=>t.stop());video.srcObject=null;}
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    dot.className='status-dot'; statusText.textContent='STOPPED';
+    btnStart.disabled=false; btnStop.disabled=true;
+    countBadge.textContent='OBJECTS: 0'; tagsEl.innerHTML='—';
+    addLog('Detection stopped.','');
+  }
+  async function detectLoop(){
+    if(!running) return;
+    const now=performance.now(); frameCount++;
+    if(now-lastTime>=1000){fpsEl.textContent=frameCount+' FPS';frameCount=0;lastTime=now;}
+    try{
+      const predictions=await model.detect(video);
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      const seen={};
+      predictions.forEach(p=>{
+        const[x,y,w,h]=p.bbox, conf=Math.round(p.score*100), color=getColor(p.class);
+        ctx.shadowColor=color; ctx.shadowBlur=10;
+        ctx.strokeStyle=color; ctx.lineWidth=2; ctx.strokeRect(x,y,w,h); ctx.shadowBlur=0;
+        const label=`${p.class.toUpperCase()} ${conf}%`;
+        ctx.font='bold 12px monospace';
+        const tw=ctx.measureText(label).width+12;
+        ctx.fillStyle=color; ctx.fillRect(x,y-22,tw,22);
+        ctx.fillStyle='#000'; ctx.fillText(label,x+6,y-6);
+        seen[p.class]=(seen[p.class]||0)+1;
+      });
+      countBadge.textContent=`OBJECTS: ${predictions.length}`;
+      if(predictions.length===0){ tagsEl.innerHTML='<span style="color:#2a4a5a">Scanning...</span>'; }
+      else{
+        tagsEl.innerHTML=Object.entries(seen).map(([cls,cnt])=>{
+          const c=getColor(cls);
+          return `<span class="tag" style="color:${c};border-color:${c}33;background:${c}11">${cls} ×${cnt}</span>`;
+        }).join('');
+        addLog('Found: '+Object.entries(seen).map(([k,v])=>`${k}(${v})`).join(', '),'detected');
+      }
+    }catch(e){console.error(e);}
+    animId=requestAnimationFrame(detectLoop);
+  }
+  btnStart.addEventListener('click',startCamera);
+  btnStop.addEventListener('click',stopCamera);
+  loadModel();
+</script>
+</body>
+</html>
